@@ -1,0 +1,26 @@
+# Python & Virtual Environment
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Log & Sistem Lokal
+api_server.log
+api_server.log.*
+*.log
+.DS_Store
+_colab_work/
+
+# Folder Editor / IDE
+.vscode/
+.idea/
+.agents/
+.claude/
+
+# Konfigurasi Lingkungan & Artefak Model Hasil Ekspor Colab (Cell 7)
+.env
+*.keras
+*.pkl
+class_names.json
