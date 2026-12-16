@@ -1,9 +1,4 @@
-"""
-database.py: Modul Basis Data NoSQL MongoDB
-Proyek: Agri Chili - Deteksi Penyakit Daun Tanaman Cabai (Kasus 5)
-        untuk Kelompok Tani / Subak di Bali
-Mata Kuliah: Pengolahan Data Tidak Terstruktur (PDTT) - ITB STIKOM Bali
-"""
+"""Modul koneksi, penyimpanan, dan agregasi MongoDB untuk Agri Chili (Kasus 5 PDTT)."""
 
 from __future__ import annotations
 
@@ -11,7 +6,7 @@ import os
 import random
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from bson import ObjectId
 from pymongo import ASCENDING, DESCENDING, MongoClient
@@ -25,9 +20,6 @@ try:
 except ImportError:
     pass
 
-# ==============================================================================
-# KONFIGURASI KONEKSI MONGODB (Lokal & MongoDB Atlas via Environment Variable)
-# ==============================================================================
 MONGO_URI: str = os.getenv("MONGO_URI", "mongodb://localhost:27017")
 DB_NAME: str = os.getenv("MONGO_DB_NAME", "pdtt_cabai_db")
 
@@ -51,178 +43,216 @@ PENYAKIT_INFO: Dict[str, Dict[str, Any]] = {
     "Chili___Healthy": {
         "nama_penyakit": "Daun Sehat (Healthy)",
         "rekomendasi": [
-            "Pertahankan pemupukan berimbang (NPK, kalsium, dan pupuk organik matang) serta kebersihan gulma di sekitar bedengan cabai.",
-            "Lakukan pengamatan rutin minimal dua kali seminggu pada bagian bawah daun untuk mendeteksi kutu kebul atau bercak sejak awal.",
-            "Jaga jarak tanam dan pemasangan mulsa plastik perak agar kelembapan tajuk tetap terkendali dan pantulan cahaya menekan serangga vektor.",
+            "Lanjutkan pemupukan berimbang (NPK, kalsium, dan kompos matang) serta bersihkan gulma di sekitar bedengan.",
+            "Periksa bagian bawah daun minimal dua kali seminggu supaya gejala bercak atau kutu kebul cepat terlihat.",
+            "Pertahankan jarak tanam yang lega dan gunakan mulsa plastik perak untuk menekan serangga vektor.",
         ],
     },
     "Chili___Leaf_curl": {
         "nama_penyakit": "Keriting Daun (Leaf Curl)",
         "rekomendasi": [
-            "Cabut dan musnahkan tanaman cabai yang menunjukkan keriting parah sejak fase vegetatif awal agar tidak menjadi sumber penularan virus Gemini (Begomovirus).",
-            "Kendalikan serangga penular (kutu kebul dan thrips) memakai perangkap likat kuning (yellow sticky trap) serta insektisida berbahan aktif abamektin atau imidakloprid secara bergilir sesuai dosis label.",
-            "Bersihkan gulma inang virus seperti babadotan di pematang lahan dan laporkan sebaran kasus ke petugas PPL setempat untuk pengendalian serentak satu subak.",
-            "Berikan pupuk daun mengandung unsur mikro (Zn, B, dan Ca) untuk membantu pemulihan tanaman yang masih bergejala ringan.",
+            "Cabut dan musnahkan tanaman yang sudah keriting berat sejak fase awal agar virus Gemini (Begomovirus) tidak menyebar.",
+            "Pasang perangkap likat kuning dan rotasi insektisida berbahan aktif abamektin atau imidakloprid sesuai dosis label untuk menekan kutu kebul serta thrips.",
+            "Bersihkan gulma inang seperti babadotan di pematang, lalu koordinasikan pengendalian serentak satu subak bersama petugas PPL.",
+            "Tambahkan pupuk daun mikro (Zn, B, Ca) bagi tanaman yang baru menunjukkan gejala ringan.",
         ],
     },
     "Chili___Leaf_spot": {
         "nama_penyakit": "Bercak Daun (Leaf Spot)",
         "rekomendasi": [
-            "Petik dan buang daun bagian bawah yang memiliki bercak cokelat bermata katak (Cercospora capsici) lalu musnahkan jauh dari bedengan.",
-            "Semprotkan fungisida protektan atau sistemik berbahan aktif mankozeb, klorotalonil, azoksistrobin, atau difenokonazol pada pagi atau sore hari sesuai anjuran.",
-            "Perbaiki saluran drainase bedengan dan hindari penyiraman langsung ke tajuk daun agar permukaan daun tidak terlalu lembap.",
-            "Terapkan rotasi tanaman dengan komoditas non-Solanaceae (misalnya kubis atau jagung) pada musim tanam berikutnya untuk memutus siklus jamur.",
+            "Petik daun bawah yang menunjukkan bercak cokelat bermata katak (Cercospora capsici), lalu bakar atau kubur jauh dari petak tanam.",
+            "Aplikasikan fungisida berbahan aktif mankozeb, klorotalonil, azoksistrobin, atau difenokonazol pada pagi atau sore hari sesuai aturan pakai.",
+            "Benahi saluran drainase bedengan dan hindari menyiram langsung ke tajuk daun agar kelembapan tidak memicu jamur.",
+            "Gilir tanaman dengan komoditas di luar famili Solanaceae (misalnya kubis atau jagung) pada musim tanam berikutnya.",
         ],
     },
     "Chili___Whitefly": {
         "nama_penyakit": "Hama Kutu Kebul (Whitefly)",
         "rekomendasi": [
-            "Pasang perangkap likat kuning (yellow sticky trap) sebanyak 40 sampai 50 lembar per hektare setinggi tajuk tanaman untuk menekan populasi Bemisia tabaci.",
-            "Semprot bagian bawah permukaan daun menggunakan insektisida nabati (minyak mimba) atau bahan aktif diafentiuron, spiromesifen, atau tiametoksam secara bergilir agar hama tidak kebal.",
-            "Gunakan tanaman penghalang (barrier) seperti jagung di tepi petak kebun guna menghambat migrasi kutu kebul dari lahan sekitar.",
-            "Pantau gejala lanjutan berupa daun keriting atau menguning karena kutu kebul merupakan vektor utama virus kuning pada cabai.",
+            "Pasang 40 sampai 50 lembar perangkap likat kuning per hektare setinggi tajuk cabai untuk menurunkan populasi Bemisia tabaci.",
+            "Arahkan semprotan ke permukaan bawah daun memakai minyak mimba atau insektisida bergilir (diafentiuron, spiromesifen, tiametoksam) guna mencegah resistensi.",
+            "Tanam jagung di tepi petak sebagai penghalang alami migrasi kutu kebul dari lahan tetangga.",
+            "Amati munculnya daun keriting atau menguning karena kutu kebul membawa virus kuning pada tanaman cabai.",
         ],
     },
     "Chili___Yellowish": {
         "nama_penyakit": "Daun Menguning (Yellowish)",
         "rekomendasi": [
-            "Periksa penyebab penguningan: cek pH tanah (ideal 6,0 hingga 6,8) dan kondisi akar, serta pastikan tidak ada koloni kutu kebul di balik daun.",
-            "Jika gejala disebabkan kekurangan hara (klorosis), berikan pemupukan susulan mengandung nitrogen, magnesium (dolomit/MgSO4), dan unsur mikro Fe sesuai kebutuhan lahan.",
-            "Jika penguningan disertai tulang daun menebal atau mengeriting (indikasi virus kuning), segera isolasi tanaman sakit dan kendalikan serangga vektor secara serentak.",
-            "Pastikan drainase lahan tidak tergenang agar perakaran cabai tetap sehat dalam menyerap unsur hara.",
+            "Ukur pH tanah (rentang ideal 6,0 sampai 6,8), cek kondisi perakaran, dan periksa koloni kutu kebul di balik daun.",
+            "Bila menguning akibat defisiensi hara, susulkan pupuk nitrogen, magnesium (dolomit atau MgSO4), serta unsur mikro Fe.",
+            "Bila tulang daun ikut menebal atau mengeriting, segera isolasi tanaman sakit dan kendalikan vektor serentak di satu hamparan.",
+            "Pastikan air tidak menggenang di bedengan agar penyerapan nutrisi oleh akar tetap lancar.",
         ],
     },
 }
 
-_client: Optional[MongoClient] = None
+# Rentang simulasi (keyakinan %, luas gejala %) untuk data historis per kelas
+_SEED_METRIC_RANGES: Dict[str, Tuple[Tuple[float, float], Tuple[float, float]]] = {
+    "Chili___Healthy": ((88.5, 99.2), (0.0, 2.9)),
+    "Chili___Leaf_spot": ((82.0, 97.8), (12.0, 42.0)),
+    "Chili___Yellowish": ((84.5, 98.4), (28.0, 74.5)),
+    "Chili___Whitefly": ((80.5, 96.5), (10.0, 35.0)),
+    "Chili___Leaf_curl": ((83.0, 98.0), (14.5, 48.0)),
+}
+
+# Bobot distribusi 5 kelas [Healthy, Leaf_curl, Leaf_spot, Whitefly, Yellowish] per sentra
+_SUBAK_CLASS_WEIGHTS: Dict[str, List[float]] = {
+    "Subak Kintamani": [0.15, 0.32, 0.18, 0.20, 0.15],
+    "Kelompok Tani Pancasari": [0.20, 0.24, 0.26, 0.16, 0.14],
+    "Subak Baturiti": [0.30, 0.18, 0.24, 0.13, 0.15],
+    "Subak Petang": [0.38, 0.16, 0.18, 0.14, 0.14],
+    "Subak Pelaga": [0.55, 0.10, 0.15, 0.10, 0.10],
+}
+
+_SEED_MODELS: Tuple[str, str] = ("CNN MobileNetV2", "SVM Warna+Tekstur")
+_SEED_RESOLUTIONS: Tuple[str, ...] = ("256x256", "512x512", "640x480", "1024x768")
+
+_mongo_client: Optional[MongoClient] = None
 
 
 def get_client() -> MongoClient:
-    """Mengembalikan singleton instance MongoClient."""
-    global _client
-    if _client is None:
-        _client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
-    return _client
+    """Mengembalikan koneksi tunggal MongoClient."""
+    global _mongo_client
+    if _mongo_client is None:
+        _mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
+    return _mongo_client
 
 
 def get_database() -> Database:
-    """Mengembalikan instance database pdtt_cabai_db."""
+    """Mengakses database utama pdtt_cabai_db."""
     return get_client()[DB_NAME]
 
 
 def get_collections() -> tuple[Collection, Collection]:
-    """Mengembalikan tuple (data_input, hasil_prediksi)."""
+    """Mengembalikan pasangan koleksi (data_input, hasil_prediksi)."""
     db = get_database()
     return db["data_input"], db["hasil_prediksi"]
 
 
+def _base_lookup_stages() -> List[Dict[str, Any]]:
+    """Tahap awal penggabungan hasil_prediksi dengan metadata pada data_input."""
+    return [
+        {
+            "$lookup": {
+                "from": "data_input",
+                "localField": "input_id",
+                "foreignField": "_id",
+                "as": "input_meta",
+            }
+        },
+        {"$unwind": "$input_meta"},
+    ]
+
+
+def _count_class_expr(leaf_class: str) -> Dict[str, Any]:
+    return {
+        "$sum": {
+            "$cond": [{"$eq": ["$kelas_prediksi", leaf_class]}, 1, 0],
+        }
+    }
+
+
+def _empty_kpi_summary() -> Dict[str, Any]:
+    return {
+        "total_pemeriksaan": 0,
+        "total_terinfeksi": 0,
+        "persentase_terinfeksi": 0.0,
+        "rata_rata_keyakinan": 0.0,
+        "rata_rata_bercak": 0.0,
+        "total_healthy": 0,
+        "total_leaf_curl": 0,
+        "total_leaf_spot": 0,
+        "total_whitefly": 0,
+        "total_yellowish": 0,
+    }
+
+
 def init_db(auto_seed: bool = True) -> Dict[str, Any]:
-    """
-    Membuat indeks pada kedua koleksi (`data_input` dan `hasil_prediksi`)
-    serta menjalankan seeder otomatis jika koleksi masih kosong.
-    """
-    client = get_client()
-    client.admin.command("ping")
+    """Memverifikasi koneksi MongoDB, memasang indeks, dan mengisi data awal bila kosong."""
+    get_client().admin.command("ping")
+    meta_col, pred_col = get_collections()
 
-    col_input, col_pred = get_collections()
+    meta_col.create_index([("wilayah_subak", ASCENDING)])
+    meta_col.create_index([("tanggal_input", DESCENDING)])
+    pred_col.create_index([("input_id", ASCENDING)])
+    pred_col.create_index([("kelas_prediksi", ASCENDING)])
+    pred_col.create_index([("timestamp", DESCENDING)])
 
-    # Indeks untuk mempercepat pencarian, filter wilayah/penyakit, dan $lookup
-    col_input.create_index([("wilayah_subak", ASCENDING)])
-    col_input.create_index([("tanggal_input", DESCENDING)])
-    col_pred.create_index([("input_id", ASCENDING)])
-    col_pred.create_index([("kelas_prediksi", ASCENDING)])
-    col_pred.create_index([("timestamp", DESCENDING)])
-
-    seeded_count = 0
-    if auto_seed and col_input.count_documents({}) == 0:
-        seeded_count = seed_initial_data()
+    seeded_total = 0
+    if auto_seed and meta_col.count_documents({}) == 0:
+        seeded_total = seed_initial_data()
 
     return {
         "status": "connected",
         "database": DB_NAME,
-        "total_data_input": col_input.count_documents({}),
-        "total_hasil_prediksi": col_pred.count_documents({}),
-        "seeded_records": seeded_count,
+        "total_data_input": meta_col.count_documents({}),
+        "total_hasil_prediksi": pred_col.count_documents({}),
+        "seeded_records": seeded_total,
     }
 
 
+def _generate_seed_pair(
+    rng: random.Random,
+    sample_index: int,
+    reference_utc: datetime,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    subak_name = WILAYAH_SUBAK_LIST[sample_index % len(WILAYAH_SUBAK_LIST)]
+    sample_dt = reference_utc - timedelta(
+        days=rng.randint(0, 119),
+        hours=rng.randint(0, 23),
+    )
+
+    leaf_class = rng.choices(
+        CANONICAL_CLASSES,
+        weights=_SUBAK_CLASS_WEIGHTS[subak_name],
+        k=1,
+    )[0]
+    disease_meta = PENYAKIT_INFO[leaf_class]
+    chosen_algo = rng.choices(_SEED_MODELS, weights=[0.65, 0.35], k=1)[0]
+
+    conf_bounds, lesion_bounds = _SEED_METRIC_RANGES[leaf_class]
+    conf_score = round(rng.uniform(*conf_bounds), 2)
+    lesion_pct = round(rng.uniform(*lesion_bounds), 2)
+
+    subak_slug = subak_name.lower().replace(" ", "_")
+    meta_doc = {
+        "nama_file": f"sampel_cabai_{subak_slug}_{sample_index + 1:03d}.jpg",
+        "wilayah_subak": subak_name,
+        "tanggal_input": sample_dt.strftime("%Y-%m-%d"),
+        "resolusi_asli": rng.choice(_SEED_RESOLUTIONS),
+        "ukuran_kb": round(rng.uniform(40.0, 450.0), 2),
+        "created_at": sample_dt,
+    }
+    pred_doc = {
+        "algoritma_model": chosen_algo,
+        "kelas_prediksi": leaf_class,
+        "nama_penyakit": disease_meta["nama_penyakit"],
+        "skor_keyakinan": conf_score,
+        "persentase_bercak": lesion_pct,
+        "rekomendasi_penanganan": disease_meta["rekomendasi"],
+        "timestamp": sample_dt,
+    }
+    return meta_doc, pred_doc
+
+
 def seed_initial_data(num_records: int = 60, seed: int = 42) -> int:
-    """
-    Mengisi 60 data historis dummy/anonim selama 4 bulan terakhir pada 5 sentra
-    cabai Bali jika koleksi masih kosong. Tidak memuat NIK, nomor HP, atau data pribadi asli.
-    """
-    col_input, col_pred = get_collections()
-    if col_input.count_documents({}) > 0:
+    """Mengisi data historis simulasi anonim selama 4 bulan terakhir untuk 5 sentra cabai Bali."""
+    meta_col, pred_col = get_collections()
+    if meta_col.count_documents({}) > 0:
         return 0
 
     rng = random.Random(seed)
     now_utc = datetime.now(timezone.utc)
+    inserted_count = 0
 
-    # Bobot probabilitas 5 kelas per wilayah:
-    # [Healthy, Leaf_curl, Leaf_spot, Whitefly, Yellowish]
-    wilayah_weights: Dict[str, List[float]] = {
-        "Subak Kintamani": [0.15, 0.32, 0.18, 0.20, 0.15],
-        "Kelompok Tani Pancasari": [0.20, 0.24, 0.26, 0.16, 0.14],
-        "Subak Baturiti": [0.30, 0.18, 0.24, 0.13, 0.15],
-        "Subak Petang": [0.38, 0.16, 0.18, 0.14, 0.14],
-        "Subak Pelaga": [0.55, 0.10, 0.15, 0.10, 0.10],
-    }
+    for seq in range(num_records):
+        meta_doc, pred_doc = _generate_seed_pair(rng, seq, now_utc)
+        inserted_meta = meta_col.insert_one(meta_doc)
+        pred_doc["input_id"] = inserted_meta.inserted_id
+        pred_col.insert_one(pred_doc)
+        inserted_count += 1
 
-    models = ["CNN MobileNetV2", "SVM Warna+Tekstur"]
-    resolutions = ["256x256", "512x512", "640x480", "1024x768"]
-
-    inserted = 0
-    for i in range(num_records):
-        wilayah = WILAYAH_SUBAK_LIST[i % len(WILAYAH_SUBAK_LIST)]
-        days_ago = rng.randint(0, 119)
-        record_dt = now_utc - timedelta(days=days_ago, hours=rng.randint(0, 23))
-        tanggal_str = record_dt.strftime("%Y-%m-%d")
-
-        kelas = rng.choices(CANONICAL_CLASSES, weights=wilayah_weights[wilayah], k=1)[0]
-        info = PENYAKIT_INFO[kelas]
-        algoritma = rng.choices(models, weights=[0.65, 0.35], k=1)[0]
-
-        if kelas == "Chili___Healthy":
-            skor_keyakinan = round(rng.uniform(88.5, 99.2), 2)
-            persentase_bercak = round(rng.uniform(0.0, 2.9), 2)
-        elif kelas == "Chili___Leaf_spot":
-            skor_keyakinan = round(rng.uniform(82.0, 97.8), 2)
-            persentase_bercak = round(rng.uniform(12.0, 42.0), 2)
-        elif kelas == "Chili___Yellowish":
-            skor_keyakinan = round(rng.uniform(84.5, 98.4), 2)
-            persentase_bercak = round(rng.uniform(28.0, 74.5), 2)
-        elif kelas == "Chili___Whitefly":
-            skor_keyakinan = round(rng.uniform(80.5, 96.5), 2)
-            persentase_bercak = round(rng.uniform(10.0, 35.0), 2)
-        else:  # Chili___Leaf_curl
-            skor_keyakinan = round(rng.uniform(83.0, 98.0), 2)
-            persentase_bercak = round(rng.uniform(14.5, 48.0), 2)
-
-        slug_wilayah = wilayah.lower().replace(" ", "_")
-        input_doc = {
-            "nama_file": f"sampel_cabai_{slug_wilayah}_{i + 1:03d}.jpg",
-            "wilayah_subak": wilayah,
-            "tanggal_input": tanggal_str,
-            "resolusi_asli": rng.choice(resolutions),
-            "ukuran_kb": round(rng.uniform(40.0, 450.0), 2),
-            "created_at": record_dt,
-        }
-        res_input = col_input.insert_one(input_doc)
-
-        pred_doc = {
-            "input_id": res_input.inserted_id,
-            "algoritma_model": algoritma,
-            "kelas_prediksi": kelas,
-            "nama_penyakit": info["nama_penyakit"],
-            "skor_keyakinan": skor_keyakinan,
-            "persentase_bercak": persentase_bercak,
-            "rekomendasi_penanganan": info["rekomendasi"],
-            "timestamp": record_dt,
-        }
-        col_pred.insert_one(pred_doc)
-        inserted += 1
-
-    return inserted
+    return inserted_count
 
 
 def save_prediction_record(
@@ -238,70 +268,64 @@ def save_prediction_record(
     persentase_bercak: float,
     rekomendasi_penanganan: List[str],
 ) -> Dict[str, str]:
-    """
-    Menyimpan metadata citra ke koleksi `data_input` dan hasil inferensi
-    ke koleksi `hasil_prediksi` yang berelasi melalui `input_id` (ObjectId).
-    """
-    col_input, col_pred = get_collections()
-    now_utc = datetime.now(timezone.utc)
+    """Menyimpan metadata foto ke data_input dan hasil inferensi terkait ke hasil_prediksi."""
+    meta_col, pred_col = get_collections()
+    recorded_at = datetime.now(timezone.utc)
 
-    input_doc = {
+    meta_entry = {
         "nama_file": nama_file,
         "wilayah_subak": wilayah_subak,
         "tanggal_input": tanggal_input,
         "resolusi_asli": resolusi_asli,
         "ukuran_kb": round(float(ukuran_kb), 2),
-        "created_at": now_utc,
+        "created_at": recorded_at,
     }
-    res_input = col_input.insert_one(input_doc)
+    meta_result = meta_col.insert_one(meta_entry)
 
-    pred_doc = {
-        "input_id": res_input.inserted_id,
+    pred_entry = {
+        "input_id": meta_result.inserted_id,
         "algoritma_model": algoritma_model,
         "kelas_prediksi": kelas_prediksi,
         "nama_penyakit": nama_penyakit,
         "skor_keyakinan": round(float(skor_keyakinan), 2),
         "persentase_bercak": round(float(persentase_bercak), 2),
         "rekomendasi_penanganan": rekomendasi_penanganan,
-        "timestamp": now_utc,
+        "timestamp": recorded_at,
     }
-    res_pred = col_pred.insert_one(pred_doc)
+    pred_result = pred_col.insert_one(pred_entry)
 
     return {
-        "input_id": str(res_input.inserted_id),
-        "prediction_id": str(res_pred.inserted_id),
+        "input_id": str(meta_result.inserted_id),
+        "prediction_id": str(pred_result.inserted_id),
     }
 
 
 def delete_prediction_record(record_id: str) -> Optional[Dict[str, str]]:
-    """
-    Menghapus satu data pemeriksaan berdasarkan `_id` pada `hasil_prediksi`
-    (atau `input_id` terkait) beserta dokumen metadata pasangannya di `data_input`.
-    Melempar ValueError jika format ObjectId tidak valid, dan mengembalikan None
-    jika dokumen tidak ditemukan.
-    """
+    """Menghapus pasangan dokumen pemeriksaan dari hasil_prediksi dan data_input."""
     if not ObjectId.is_valid(record_id):
-        raise ValueError(f"Format record_id '{record_id}' bukan ObjectId MongoDB yang valid.")
+        raise ValueError(
+            f"Nilai record_id '{record_id}' tidak sesuai format ObjectId MongoDB."
+        )
 
-    obj_id = ObjectId(record_id)
-    col_input, col_pred = get_collections()
+    target_oid = ObjectId(record_id)
+    meta_col, pred_col = get_collections()
 
-    pred_doc = col_pred.find_one({"_id": obj_id})
-    if pred_doc is None:
-        pred_doc = col_pred.find_one({"input_id": obj_id})
-    if pred_doc is None:
+    found_pred = pred_col.find_one({"_id": target_oid}) or pred_col.find_one(
+        {"input_id": target_oid}
+    )
+    if found_pred is None:
         return None
 
-    pred_id = pred_doc["_id"]
-    input_id = pred_doc.get("input_id")
+    pred_oid = found_pred["_id"]
+    linked_input_oid = found_pred.get("input_id")
 
-    col_pred.delete_one({"_id": pred_id})
-    if input_id is not None:
-        col_input.delete_one({"_id": input_id})
+    pred_col.delete_one({"_id": pred_oid})
+    if linked_input_oid is not None:
+        meta_col.delete_one({"_id": linked_input_oid})
 
     return {
-        "deleted_prediction_id": str(pred_id),
-        "deleted_input_id": str(input_id) if input_id is not None else "",
+        "deleted_prediction_id": str(pred_oid),
+        "deleted_input_id": str(linked_input_oid) if linked_input_oid is not None else "",
     }
 
 
@@ -310,41 +334,30 @@ def get_records(
     penyakit: Optional[str] = None,
     limit: int = 50,
 ) -> List[Dict[str, Any]]:
-    """
-    Mengambil daftar riwayat pemeriksaan dari MongoDB dengan menggabungkan
-    koleksi `hasil_prediksi` dan `data_input` melalui $lookup dan $unwind.
-    """
-    _, col_pred = get_collections()
+    """Mengambil daftar riwayat pemeriksaan hasil join koleksi hasil_prediksi dan data_input."""
+    _, pred_col = get_collections()
+    pipeline = _base_lookup_stages()
 
-    pipeline: List[Dict[str, Any]] = [
-        {
-            "$lookup": {
-                "from": "data_input",
-                "localField": "input_id",
-                "foreignField": "_id",
-                "as": "input_meta",
-            }
-        },
-        {"$unwind": "$input_meta"},
-    ]
+    criteria: Dict[str, Any] = {}
+    if wilayah and wilayah.strip() and wilayah.strip().lower() != "semua":
+        criteria["input_meta.wilayah_subak"] = wilayah.strip()
 
-    match_stage: Dict[str, Any] = {}
-    if wilayah and wilayah.strip() and wilayah.lower() != "semua":
-        match_stage["input_meta.wilayah_subak"] = wilayah.strip()
-    if penyakit and penyakit.strip() and penyakit.lower() != "semua":
-        safe_penyakit = re.escape(penyakit.strip())
-        match_stage["$or"] = [
-            {"kelas_prediksi": penyakit.strip()},
-            {"nama_penyakit": {"$regex": safe_penyakit, "$options": "i"}},
+    if penyakit and penyakit.strip() and penyakit.strip().lower() != "semua":
+        cleaned_query = penyakit.strip()
+        escaped_pattern = re.escape(cleaned_query)
+        criteria["$or"] = [
+            {"kelas_prediksi": cleaned_query},
+            {"nama_penyakit": {"$regex": escaped_pattern, "$options": "i"}},
         ]
 
-    if match_stage:
-        pipeline.append({"$match": match_stage})
+    if criteria:
+        pipeline.append({"$match": criteria})
 
+    capped_limit = max(1, min(int(limit), 500))
     pipeline.extend(
         [
             {"$sort": {"input_meta.tanggal_input": -1, "timestamp": -1}},
-            {"$limit": max(1, min(int(limit), 500))},
+            {"$limit": capped_limit},
             {
                 "$project": {
                     "_id": {"$toString": "$_id"},
@@ -371,53 +384,108 @@ def get_records(
         ]
     )
 
-    return list(col_pred.aggregate(pipeline))
+    return list(pred_col.aggregate(pipeline))
 
 
-def _count_class_expr(class_name: str) -> Dict[str, Any]:
-    """Helper ekspresi agregasi MongoDB untuk menghitung dokumen per kelas."""
-    return {
-        "$sum": {
-            "$cond": [
-                {"$eq": ["$kelas_prediksi", class_name]},
-                1,
-                0,
-            ]
+def _classify_urgency(infection_pct: float) -> Tuple[str, str]:
+    if infection_pct >= 65.0:
+        return (
+            "TINGGI (Siaga Darurat)",
+            "Jadwalkan segera kunjungan lapangan bersama PPL, cabut tanaman yang terserang berat, "
+            "pasang perangkap likat kuning serentak, dan salurkan pestisida atau fungisida sesuai gejala terbanyak.",
+        )
+    if infection_pct >= 35.0:
+        return (
+            "SEDANG (Waspada)",
+            "Naikkan jadwal pengecekan kebun menjadi dua kali seminggu, bersihkan gulma inang "
+            "serta daun bawah yang bergejala, lalu siapkan penyemprotan pencegahan.",
+        )
+    return (
+        "RENDAH (Terkendali)",
+        "Tingkat serangan masih rendah. Jaga pemupukan berimbang dan pengamatan berkala "
+        "supaya gejala tidak merembet ke bedengan lain.",
+    )
+
+
+def _build_priority_advisory(top_subak: Dict[str, Any]) -> Dict[str, Any]:
+    infected_cases = top_subak["total_terinfeksi"]
+    if infected_cases <= 0:
+        return {
+            "wilayah_prioritas": top_subak["wilayah_subak"],
+            "jumlah_terinfeksi": 0,
+            "total_sampel_wilayah": top_subak["total_kasus"],
+            "persentase_terinfeksi": 0.0,
+            "penyakit_dominan": "Tidak Ada",
+            "jumlah_penyakit_dominan": 0,
+            "rata_rata_bercak": top_subak["rata_rata_bercak"],
+            "tingkat_urgensi": "RENDAH (Terkendali)",
+            "pesan_rekomendasi": (
+                "Semua sampel daun cabai yang tercatat berada dalam kondisi sehat. "
+                "Teruskan perawatan sanitasi lahan dan pemantauan rutin di tiap wilayah Subak."
+            ),
         }
+
+    disease_counts = {
+        "Keriting Daun (Leaf Curl)": top_subak.get("leaf_curl", 0),
+        "Bercak Daun (Leaf Spot)": top_subak.get("leaf_spot", 0),
+        "Hama Kutu Kebul (Whitefly)": top_subak.get("whitefly", 0),
+        "Daun Menguning (Yellowish)": top_subak.get("yellowish", 0),
+    }
+    dominant_name, dominant_count = max(disease_counts.items(), key=lambda item: item[1])
+
+    infection_rate = top_subak["persentase_terinfeksi"]
+    urgency_label, action_note = _classify_urgency(infection_rate)
+    advisory_text = (
+        f"{top_subak['wilayah_subak']} menunjukkan persentase infeksi tertinggi sebesar "
+        f"{infection_rate}% ({infected_cases} dari {top_subak['total_kasus']} sampel, "
+        f"rata-rata luas gejala {top_subak['rata_rata_bercak']}%). "
+        f"Temuan terbanyak berupa {dominant_name} ({dominant_count} sampel). {action_note}"
+    )
+
+    return {
+        "wilayah_prioritas": top_subak["wilayah_subak"],
+        "jumlah_terinfeksi": infected_cases,
+        "total_sampel_wilayah": top_subak["total_kasus"],
+        "persentase_terinfeksi": infection_rate,
+        "penyakit_dominan": dominant_name,
+        "jumlah_penyakit_dominan": dominant_count,
+        "rata_rata_bercak": top_subak["rata_rata_bercak"],
+        "tingkat_urgensi": urgency_label,
+        "pesan_rekomendasi": advisory_text,
+    }
+
+
+def _format_kpi_summary(raw_kpi: Dict[str, Any]) -> Dict[str, Any]:
+    total_samples = raw_kpi.get("total_pemeriksaan", 0)
+    total_infected = raw_kpi.get("total_terinfeksi", 0)
+    infected_ratio = (
+        round((total_infected / total_samples) * 100.0, 2) if total_samples > 0 else 0.0
+    )
+
+    return {
+        "total_pemeriksaan": total_samples,
+        "total_terinfeksi": total_infected,
+        "persentase_terinfeksi": infected_ratio,
+        "rata_rata_keyakinan": round(raw_kpi.get("rata_rata_keyakinan", 0.0) or 0.0, 2),
+        "rata_rata_bercak": round(raw_kpi.get("rata_rata_bercak", 0.0) or 0.0, 2),
+        "total_healthy": raw_kpi.get("total_healthy", 0),
+        "total_leaf_curl": raw_kpi.get("total_leaf_curl", 0),
+        "total_leaf_spot": raw_kpi.get("total_leaf_spot", 0),
+        "total_whitefly": raw_kpi.get("total_whitefly", 0),
+        "total_yellowish": raw_kpi.get("total_yellowish", 0),
     }
 
 
 def get_dashboard_aggregation() -> Dict[str, Any]:
-    """
-    Menjalankan MongoDB Aggregation Pipeline ($lookup, $unwind, $facet, $sort)
-    pada koleksi `hasil_prediksi` dan `data_input` untuk menghitung:
-    1. Ringkasan KPI utama
-    2. Total kasus per kelas penyakit cabai
-    3. Distribusi kasus per wilayah Subak / kelompok tani
-    4. Tren kasus per bulan
-    5. Rekomendasi prioritas tindakan wilayah (SIAGA DARURAT / WASPADA / TERKENDALI)
-    """
-    _, col_pred = get_collections()
+    """Menjalankan pipeline agregasi MongoDB untuk KPI, proporsi penyakit, sebaran wilayah, dan tren bulanan."""
+    _, pred_col = get_collections()
 
-    pipeline: List[Dict[str, Any]] = [
-        {
-            "$lookup": {
-                "from": "data_input",
-                "localField": "input_id",
-                "foreignField": "_id",
-                "as": "input_meta",
-            }
-        },
-        {"$unwind": "$input_meta"},
+    pipeline = _base_lookup_stages() + [
         {
             "$addFields": {
                 "bulan": {"$substrBytes": ["$input_meta.tanggal_input", 0, 7]},
                 "is_terinfeksi": {
-                    "$cond": [
-                        {"$ne": ["$kelas_prediksi", "Chili___Healthy"]},
-                        1,
-                        0,
-                    ]
+                    "$cond": [{"$ne": ["$kelas_prediksi", "Chili___Healthy"]}, 1, 0]
                 },
             }
         },
@@ -535,131 +603,33 @@ def get_dashboard_aggregation() -> Dict[str, Any]:
         },
     ]
 
-    result = list(col_pred.aggregate(pipeline))
-    if not result:
+    agg_rows = list(pred_col.aggregate(pipeline))
+    if not agg_rows:
         return {
-            "ringkasan_kpi": {
-                "total_pemeriksaan": 0,
-                "total_terinfeksi": 0,
-                "persentase_terinfeksi": 0.0,
-                "rata_rata_keyakinan": 0.0,
-                "rata_rata_bercak": 0.0,
-                "total_healthy": 0,
-                "total_leaf_curl": 0,
-                "total_leaf_spot": 0,
-                "total_whitefly": 0,
-                "total_yellowish": 0,
-            },
+            "ringkasan_kpi": _empty_kpi_summary(),
             "total_per_penyakit": [],
             "distribusi_per_wilayah": [],
             "tren_bulanan": [],
             "rekomendasi_prioritas": None,
         }
 
-    data = result[0]
-    kpi_raw = data["ringkasan_kpi"][0] if data["ringkasan_kpi"] else {}
-    total_pemeriksaan = kpi_raw.get("total_pemeriksaan", 0)
-    total_terinfeksi = kpi_raw.get("total_terinfeksi", 0)
-    persentase_terinfeksi = (
-        round((total_terinfeksi / total_pemeriksaan) * 100.0, 2)
-        if total_pemeriksaan > 0
-        else 0.0
-    )
-
-    kpi = {
-        "total_pemeriksaan": total_pemeriksaan,
-        "total_terinfeksi": total_terinfeksi,
-        "persentase_terinfeksi": persentase_terinfeksi,
-        "rata_rata_keyakinan": round(kpi_raw.get("rata_rata_keyakinan", 0.0) or 0.0, 2),
-        "rata_rata_bercak": round(kpi_raw.get("rata_rata_bercak", 0.0) or 0.0, 2),
-        "total_healthy": kpi_raw.get("total_healthy", 0),
-        "total_leaf_curl": kpi_raw.get("total_leaf_curl", 0),
-        "total_leaf_spot": kpi_raw.get("total_leaf_spot", 0),
-        "total_whitefly": kpi_raw.get("total_whitefly", 0),
-        "total_yellowish": kpi_raw.get("total_yellowish", 0),
-    }
-
-    wilayah_list = data["distribusi_per_wilayah"]
-    rekomendasi_prioritas = None
-    if wilayah_list:
-        top_region = wilayah_list[0]
-        disease_breakdown = {
-            "Keriting Daun (Leaf Curl)": top_region.get("leaf_curl", 0),
-            "Bercak Daun (Leaf Spot)": top_region.get("leaf_spot", 0),
-            "Hama Kutu Kebul (Whitefly)": top_region.get("whitefly", 0),
-            "Daun Menguning (Yellowish)": top_region.get("yellowish", 0),
-        }
-        penyakit_dominan, jumlah_dominan = max(
-            disease_breakdown.items(), key=lambda kv: kv[1]
-        )
-
-        if top_region["total_terinfeksi"] > 0:
-            pct_inf = top_region["persentase_terinfeksi"]
-            if pct_inf >= 65.0:
-                tingkat_urgensi = "TINGGI (Siaga Darurat)"
-                tindakan = (
-                    "Segera jadwalkan kunjungan penyuluhan lapangan bersama PPL, "
-                    "eradikasi tanaman terserang berat, pasang perangkap likat kuning serentak, "
-                    "dan salurkan bantuan pestisida/fungisida sesuai gejala dominan."
-                )
-            elif pct_inf >= 35.0:
-                tingkat_urgensi = "SEDANG (Waspada)"
-                tindakan = (
-                    "Tingkatkan frekuensi pemantauan kebun dua kali seminggu, lakukan sanitasi "
-                    "gulma inang dan daun bawah terinfeksi, serta siapkan penyemprotan preventif."
-                )
-            else:
-                tingkat_urgensi = "RENDAH (Terkendali)"
-                tindakan = (
-                    "Kondisi serangan masih terkendali. Pertahankan pemupukan berimbang "
-                    "serta pengamatan rutin agar gejala tidak meluas ke petak lain."
-                )
-
-            rekomendasi_prioritas = {
-                "wilayah_prioritas": top_region["wilayah_subak"],
-                "jumlah_terinfeksi": top_region["total_terinfeksi"],
-                "total_sampel_wilayah": top_region["total_kasus"],
-                "persentase_terinfeksi": pct_inf,
-                "penyakit_dominan": penyakit_dominan,
-                "jumlah_penyakit_dominan": jumlah_dominan,
-                "rata_rata_bercak": top_region["rata_rata_bercak"],
-                "tingkat_urgensi": tingkat_urgensi,
-                "pesan_rekomendasi": (
-                    f"{top_region['wilayah_subak']} mencatat proporsi infeksi daun cabai "
-                    f"tertinggi sebesar {pct_inf}% ({top_region['total_terinfeksi']} dari "
-                    f"{top_region['total_kasus']} sampel, rata-rata area gejala "
-                    f"{top_region['rata_rata_bercak']}%). Kasus paling banyak adalah "
-                    f"{penyakit_dominan} ({jumlah_dominan} sampel). {tindakan}"
-                ),
-            }
-        else:
-            rekomendasi_prioritas = {
-                "wilayah_prioritas": top_region["wilayah_subak"],
-                "jumlah_terinfeksi": 0,
-                "total_sampel_wilayah": top_region["total_kasus"],
-                "persentase_terinfeksi": 0.0,
-                "penyakit_dominan": "Tidak Ada",
-                "jumlah_penyakit_dominan": 0,
-                "rata_rata_bercak": top_region["rata_rata_bercak"],
-                "tingkat_urgensi": "RENDAH (Terkendali)",
-                "pesan_rekomendasi": (
-                    "Seluruh sampel daun cabai yang masuk saat ini terdeteksi sehat. "
-                    "Pertahankan sanitasi lahan dan pengamatan rutin di seluruh wilayah Subak."
-                ),
-            }
+    facets = agg_rows[0]
+    kpi_raw = facets["ringkasan_kpi"][0] if facets["ringkasan_kpi"] else {}
+    subak_rows = facets["distribusi_per_wilayah"]
+    priority_advisory = _build_priority_advisory(subak_rows[0]) if subak_rows else None
 
     return {
-        "ringkasan_kpi": kpi,
-        "total_per_penyakit": data["total_per_penyakit"],
-        "distribusi_per_wilayah": wilayah_list,
-        "tren_bulanan": data["tren_bulanan"],
-        "rekomendasi_prioritas": rekomendasi_prioritas,
+        "ringkasan_kpi": _format_kpi_summary(kpi_raw),
+        "total_per_penyakit": facets["total_per_penyakit"],
+        "distribusi_per_wilayah": subak_rows,
+        "tren_bulanan": facets["tren_bulanan"],
+        "rekomendasi_prioritas": priority_advisory,
     }
 
 
 if __name__ == "__main__":
-    status = init_db(auto_seed=True)
-    print("Inisialisasi MongoDB berhasil:", status)
-    agg = get_dashboard_aggregation()
-    print("Ringkasan KPI:", agg["ringkasan_kpi"])
-    print("Prioritas Penyuluhan:", agg["rekomendasi_prioritas"])
+    db_status = init_db(auto_seed=True)
+    print("Status koneksi MongoDB:", db_status)
+    dashboard = get_dashboard_aggregation()
+    print("Ringkasan KPI:", dashboard["ringkasan_kpi"])
+    print("Prioritas Subak:", dashboard["rekomendasi_prioritas"])

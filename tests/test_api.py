@@ -1,14 +1,10 @@
-"""
-tests/test_api.py: Suite Pengujian Otomatis REST API & Ekstraksi Fitur Agri Chili
-Menguji endpoint GET /, POST /api/predict (valid & invalid), GET /api/records,
-GET /api/statistics, DELETE /api/records/{record_id}, fitur 113-D & 432-D,
-serta segmentasi HSV.
-"""
+"""Suite pengujian otomatis pytest untuk endpoint REST API, segmentasi HSV, dan ekstraksi fitur Agri Chili."""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any, Dict, Tuple
 from unittest.mock import MagicMock, patch
 
 import cv2
@@ -16,51 +12,87 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 import api  # noqa: E402
 
 
-def _make_dummy_chili_leaf_png_bytes(width: int = 256, height: int = 256) -> bytes:
-    """Membuat citra daun cabai sintetis (hijau dengan bercak cokelat/kuning) berformat PNG."""
-    img = np.full((height, width, 3), (210, 210, 210), dtype=np.uint8)
-    cv2.ellipse(img, (width // 2, height // 2), (55, 95), 0, 0, 360, (45, 145, 55), -1)  # Daun hijau
-    cv2.circle(img, (width // 2 - 12, height // 2 + 8), 22, (30, 120, 170), -1)  # Bercak kuning/cokelat
-    ok, buf = cv2.imencode(".png", img)
+def _build_leaf_png(width: int = 256, height: int = 256) -> bytes:
+    """Menyusun gambar daun cabai sintetis berlatar abu dengan satu bercak kuning kecokelatan."""
+    canvas = np.full((height, width, 3), (210, 210, 210), dtype=np.uint8)
+    cv2.ellipse(canvas, (width // 2, height // 2), (55, 95), 0, 0, 360, (45, 145, 55), -1)
+    cv2.circle(canvas, (width // 2 - 12, height // 2 + 8), 22, (30, 120, 170), -1)
+    ok, png_buf = cv2.imencode(".png", canvas)
     assert ok
-    return buf.tobytes()
+    return png_buf.tobytes()
+
+
+def _post_predict(
+    client: TestClient,
+    *,
+    filename: str = "daun_uji.png",
+    content: bytes | None = None,
+    mime_type: str = "image/png",
+    wilayah: str = "Subak Kintamani",
+    tanggal: str = "2026-12-13",
+    model_type: str = "svm",
+):
+    raw_file = _build_leaf_png() if content is None else content
+    return client.post(
+        "/api/predict",
+        files={"file": (filename, raw_file, mime_type)},
+        data={
+            "wilayah_subak": wilayah,
+            "tanggal": tanggal,
+            "model_type": model_type,
+        },
+    )
+
+
+def _build_mock_models() -> Tuple[MagicMock, MagicMock, MagicMock]:
+    sample_probs = np.array([[0.05, 0.72, 0.10, 0.08, 0.05]], dtype=np.float32)
+
+    cnn_stub = MagicMock()
+    cnn_stub.predict.return_value = sample_probs
+
+    svm_stub = MagicMock()
+    svm_stub.predict_proba.return_value = sample_probs
+
+    scaler_stub = MagicMock()
+    scaler_stub.n_features_in_ = 113
+    scaler_stub.transform.side_effect = lambda matrix: matrix
+
+    return cnn_stub, svm_stub, scaler_stub
 
 
 def test_extract_features_shape_and_finite():
-    """Memastikan ekstraksi fitur RGB/HSV + GLCM menghasilkan tepat 113 fitur numerik."""
-    img = np.full((256, 256, 3), (50, 140, 60), dtype=np.uint8)
-    feat = api.extract_features(img)
-    assert feat.shape == (113,)
-    assert feat.dtype == np.float32
-    assert np.all(np.isfinite(feat))
+    """Ekstraksi fitur warna RGB/HSV dan GLCM harus menghasilkan vektor 113-D float32."""
+    leaf_bgr = np.full((256, 256, 3), (50, 140, 60), dtype=np.uint8)
+    vector = api.extract_features(leaf_bgr)
+    assert vector.shape == (113,)
+    assert vector.dtype == np.float32
+    assert np.all(np.isfinite(vector))
 
 
 def test_extract_features_hog_color_shape_and_finite():
-    """Memastikan ekstraksi fitur HOG + Warna menghasilkan tepat 432 fitur numerik."""
-    img = np.full((256, 256, 3), (50, 140, 60), dtype=np.uint8)
-    feat = api.extract_features_hog_color(img)
-    assert feat.shape == (432,)
-    assert feat.dtype == np.float32
-    assert np.all(np.isfinite(feat))
+    """Ekstraksi fitur gabungan HOG dan warna harus menghasilkan vektor 432-D float32."""
+    leaf_bgr = np.full((256, 256, 3), (50, 140, 60), dtype=np.uint8)
+    vector = api.extract_features_hog_color(leaf_bgr)
+    assert vector.shape == (432,)
+    assert vector.dtype == np.float32
+    assert np.all(np.isfinite(vector))
 
 
 def test_segment_infected_area_output():
-    """Memastikan segmentasi HSV mengembalikan overlay BGR, mask daun, mask gejala, dan persentase valid."""
-    png_bytes = _make_dummy_chili_leaf_png_bytes()
-    img = cv2.imdecode(np.frombuffer(png_bytes, np.uint8), cv2.IMREAD_COLOR)
-    overlay, leaf_mask, infected_mask, pct = api.segment_infected_area(img)
-    assert overlay.shape == img.shape
-    assert leaf_mask.shape == img.shape[:2]
-    assert infected_mask.shape == img.shape[:2]
-    assert 0.0 <= pct <= 100.0
-    assert pct > 0.0  # Ada bercak sintetis pada daun uji
+    """Segmentasi HSV pada citra daun bercak harus mengembalikan mask dan persentase valid."""
+    leaf_bgr = cv2.imdecode(np.frombuffer(_build_leaf_png(), np.uint8), cv2.IMREAD_COLOR)
+    overlay, leaf_mask, lesion_mask, lesion_pct = api.segment_infected_area(leaf_bgr)
+    assert overlay.shape == leaf_bgr.shape
+    assert leaf_mask.shape == leaf_bgr.shape[:2]
+    assert lesion_mask.shape == leaf_bgr.shape[:2]
+    assert 0.0 < lesion_pct <= 100.0
 
 
 @pytest.fixture(scope="module")
@@ -70,152 +102,128 @@ def client():
 
 
 def test_health_check(client: TestClient):
-    resp = client.get("/")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["status"] == "ok"
-    assert "cnn_loaded" in body
-    assert "svm_loaded" in body
-    assert "mongodb_ready" in body
-    assert len(body["class_names"]) == 5
-    assert "X-Process-Time-Ms" in resp.headers
+    api_resp = client.get("/")
+    assert api_resp.status_code == 200
+    payload = api_resp.json()
+    assert payload["status"] == "ok"
+    assert {"cnn_loaded", "svm_loaded", "mongodb_ready"}.issubset(payload)
+    assert len(payload["class_names"]) == 5
+    assert "X-Process-Time-Ms" in api_resp.headers
 
 
 def test_predict_rejects_invalid_mime_type(client: TestClient):
-    resp = client.post(
-        "/api/predict",
-        files={"file": ("catatan.txt", b"bukan gambar", "text/plain")},
-        data={"wilayah_subak": "Subak Kintamani", "tanggal": "2026-12-13", "model_type": "svm"},
+    api_resp = _post_predict(
+        client,
+        filename="catatan.txt",
+        content=b"bukan gambar",
+        mime_type="text/plain",
     )
-    assert resp.status_code == 400
-    assert "Format file tidak didukung" in resp.json()["detail"]
+    assert api_resp.status_code == 400
+    assert "Format file tidak didukung" in api_resp.json()["detail"]
 
 
 def test_predict_rejects_empty_file(client: TestClient):
-    resp = client.post(
-        "/api/predict",
-        files={"file": ("kosong.png", b"", "image/png")},
-        data={"wilayah_subak": "Subak Kintamani", "tanggal": "2026-12-13", "model_type": "svm"},
-    )
-    assert resp.status_code == 400
-    assert "kosong" in resp.json()["detail"].lower()
+    api_resp = _post_predict(client, filename="kosong.png", content=b"")
+    assert api_resp.status_code == 400
+    assert "kosong" in api_resp.json()["detail"].lower()
 
 
 def test_predict_rejects_oversized_file(client: TestClient):
-    oversized = b"\x00" * (api.MAX_FILE_SIZE_BYTES + 1024)
-    resp = client.post(
-        "/api/predict",
-        files={"file": ("besar.jpg", oversized, "image/jpeg")},
-        data={"wilayah_subak": "Subak Baturiti", "tanggal": "2026-12-13", "model_type": "cnn"},
+    oversized_bytes = b"\x00" * (api.MAX_FILE_SIZE_BYTES + 1024)
+    api_resp = _post_predict(
+        client,
+        filename="besar.jpg",
+        content=oversized_bytes,
+        mime_type="image/jpeg",
+        wilayah="Subak Baturiti",
+        model_type="cnn",
     )
-    assert resp.status_code == 400
-    assert "5 MB" in resp.json()["detail"]
+    assert api_resp.status_code == 400
+    assert "5 MB" in api_resp.json()["detail"]
 
 
 def test_predict_rejects_corrupt_image(client: TestClient):
-    resp = client.post(
-        "/api/predict",
-        files={"file": ("rusak.jpg", b"not-a-real-jpeg-binary", "image/jpeg")},
-        data={"wilayah_subak": "Subak Baturiti", "tanggal": "2026-12-13", "model_type": "svm"},
+    api_resp = _post_predict(
+        client,
+        filename="rusak.jpg",
+        content=b"not-a-real-jpeg-binary",
+        mime_type="image/jpeg",
+        wilayah="Subak Baturiti",
     )
-    assert resp.status_code == 400
-    assert "corrupt" in resp.json()["detail"].lower()
+    assert api_resp.status_code == 400
+    assert "corrupt" in api_resp.json()["detail"].lower()
 
 
 def test_predict_rejects_invalid_date_format(client: TestClient):
-    png_bytes = _make_dummy_chili_leaf_png_bytes()
-    resp = client.post(
-        "/api/predict",
-        files={"file": ("daun.png", png_bytes, "image/png")},
-        data={"wilayah_subak": "Subak Pelaga", "tanggal": "13-12-2026", "model_type": "svm"},
+    api_resp = _post_predict(
+        client,
+        wilayah="Subak Pelaga",
+        tanggal="13-12-2026",
     )
-    assert resp.status_code == 400
-    assert "Format tanggal tidak valid" in resp.json()["detail"]
+    assert api_resp.status_code == 400
+    assert "Format tanggal tidak valid" in api_resp.json()["detail"]
 
 
 def test_predict_rejects_invalid_model_type(client: TestClient):
-    png_bytes = _make_dummy_chili_leaf_png_bytes()
-    resp = client.post(
-        "/api/predict",
-        files={"file": ("daun.png", png_bytes, "image/png")},
-        data={"wilayah_subak": "Subak Petang", "tanggal": "2026-12-13", "model_type": "yolo"},
+    api_resp = _post_predict(
+        client,
+        wilayah="Subak Petang",
+        model_type="yolo",
     )
-    assert resp.status_code == 400
-    assert "model_type" in resp.json()["detail"]
+    assert api_resp.status_code == 400
+    assert "model_type" in api_resp.json()["detail"]
 
 
 def test_predict_rejects_empty_wilayah(client: TestClient):
-    png_bytes = _make_dummy_chili_leaf_png_bytes()
-    resp = client.post(
-        "/api/predict",
-        files={"file": ("daun.png", png_bytes, "image/png")},
-        data={"wilayah_subak": "   ", "tanggal": "2026-12-13", "model_type": "svm"},
-    )
-    assert resp.status_code == 400
-    assert "wilayah_subak" in resp.json()["detail"]
+    api_resp = _post_predict(client, wilayah="   ")
+    assert api_resp.status_code == 400
+    assert "wilayah_subak" in api_resp.json()["detail"]
 
 
 def test_predict_rejects_missing_required_fields(client: TestClient):
-    resp = client.post("/api/predict", data={"model_type": "cnn"})
-    assert resp.status_code == 422
-    body = resp.json()
-    assert body["status"] == "error"
-    assert "errors" in body
+    api_resp = client.post("/api/predict", data={"model_type": "cnn"})
+    assert api_resp.status_code == 422
+    payload = api_resp.json()
+    assert payload["status"] == "error"
+    assert "errors" in payload
 
 
 def test_predict_svm_and_cnn_mocked(client: TestClient):
-    """Menguji POST /api/predict (CNN & SVM) dengan mock penyimpanan DB dan fallback mock model."""
-    png_bytes = _make_dummy_chili_leaf_png_bytes()
-    fake_ids = {
+    """Prediksi CNN dan SVM harus mengembalikan probabilitas, overlay Base64, dan ID MongoDB."""
+    cnn_stub, svm_stub, scaler_stub = _build_mock_models()
+    mock_ids = {
         "input_id": "650000000000000000000001",
         "prediction_id": "650000000000000000000002",
     }
-
-    fake_probs = np.array([[0.05, 0.72, 0.10, 0.08, 0.05]], dtype=np.float32)
-
-    mock_cnn = MagicMock()
-    mock_cnn.predict.return_value = fake_probs
-
-    mock_svm = MagicMock()
-    mock_svm.predict_proba.return_value = fake_probs
-
-    mock_scaler = MagicMock()
-    mock_scaler.n_features_in_ = 113
-    mock_scaler.transform.side_effect = lambda x: x
-
-    patched_state = {
+    state_override = {
         **api.MODEL_STATE,
-        "cnn_model": api.MODEL_STATE["cnn_model"] or mock_cnn,
-        "svm_model": api.MODEL_STATE["svm_model"] or mock_svm,
-        "scaler_svm": api.MODEL_STATE["scaler_svm"] or mock_scaler,
+        "cnn_model": api.MODEL_STATE["cnn_model"] or cnn_stub,
+        "svm_model": api.MODEL_STATE["svm_model"] or svm_stub,
+        "scaler_svm": api.MODEL_STATE["scaler_svm"] or scaler_stub,
     }
 
-    with patch.dict(api.MODEL_STATE, patched_state), patch(
-        "api.save_prediction_record", return_value=fake_ids
+    with patch.dict(api.MODEL_STATE, state_override), patch(
+        "api.save_prediction_record", return_value=mock_ids
     ):
-        for model_choice in ("svm", "cnn"):
-            resp = client.post(
-                "/api/predict",
-                files={"file": ("daun_cabai_uji.png", png_bytes, "image/png")},
-                data={
-                    "wilayah_subak": "Subak Kintamani",
-                    "tanggal": "2026-12-13",
-                    "model_type": model_choice,
-                },
+        for algo in ("svm", "cnn"):
+            api_resp = _post_predict(
+                client,
+                filename="daun_cabai_uji.png",
+                model_type=algo,
             )
-            assert resp.status_code == 200, resp.text
-            body = resp.json()
-            assert body["status"] == "success"
-            assert body["wilayah_subak"] == "Subak Kintamani"
-            assert 0.0 <= body["skor_keyakinan"] <= 100.0
-            assert 0.0 <= body["persentase_bercak"] <= 100.0
-            assert len(body["probabilitas_kelas"]) == 5
-            assert len(body["rekomendasi_penanganan"]) >= 1
-            assert len(body["segmented_image_base64"]) > 100
+            assert api_resp.status_code == 200, api_resp.text
+            payload = api_resp.json()
+            assert payload["status"] == "success"
+            assert payload["wilayah_subak"] == "Subak Kintamani"
+            assert 0.0 <= payload["skor_keyakinan"] <= 100.0
+            assert 0.0 <= payload["persentase_bercak"] <= 100.0
+            assert len(payload["probabilitas_kelas"]) == 5
+            assert len(payload["rekomendasi_penanganan"]) >= 1
+            assert len(payload["segmented_image_base64"]) > 100
 
 
 def test_records_endpoint(client: TestClient):
-    sample_records = [
+    fallback_rows = [
         {
             "_id": "650000000000000000000010",
             "input_id": "650000000000000000000011",
@@ -230,28 +238,29 @@ def test_records_endpoint(client: TestClient):
         }
     ]
     if api.MODEL_STATE["db_ready"]:
-        resp = client.get("/api/records", params={"limit": 5})
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["status"] == "success"
-        assert isinstance(body["data"], list)
-        assert len(body["data"]) <= 5
+        api_resp = client.get("/api/records", params={"limit": 5})
+        assert api_resp.status_code == 200
+        payload = api_resp.json()
+        assert payload["status"] == "success"
+        assert isinstance(payload["data"], list)
+        assert len(payload["data"]) <= 5
 
-        # Karakter khusus regex pada filter penyakit tidak boleh memicu HTTP 500
-        resp_regex = client.get("/api/records", params={"penyakit": "(Curl", "limit": 5})
-        assert resp_regex.status_code == 200
-        assert resp_regex.json()["status"] == "success"
+        regex_resp = client.get("/api/records", params={"penyakit": "(Curl", "limit": 5})
+        assert regex_resp.status_code == 200
+        assert regex_resp.json()["status"] == "success"
     else:
-        with patch("api.get_records", return_value=sample_records):
-            resp = client.get("/api/records", params={"wilayah": "Subak Kintamani", "limit": 5})
-            assert resp.status_code == 200
-            body = resp.json()
-            assert body["status"] == "success"
-            assert body["total"] == 1
+        with patch("api.get_records", return_value=fallback_rows):
+            api_resp = client.get(
+                "/api/records", params={"wilayah": "Subak Kintamani", "limit": 5}
+            )
+            assert api_resp.status_code == 200
+            payload = api_resp.json()
+            assert payload["status"] == "success"
+            assert payload["total"] == 1
 
 
 def test_statistics_endpoint(client: TestClient):
-    sample_stats = {
+    fallback_stats: Dict[str, Any] = {
         "ringkasan_kpi": {
             "total_pemeriksaan": 60,
             "total_terinfeksi": 42,
@@ -270,44 +279,45 @@ def test_statistics_endpoint(client: TestClient):
         "rekomendasi_prioritas": None,
     }
     if api.MODEL_STATE["db_ready"]:
-        resp = client.get("/api/statistics")
-        assert resp.status_code == 200
-        body = resp.json()
+        api_resp = client.get("/api/statistics")
     else:
-        with patch("api.get_dashboard_aggregation", return_value=sample_stats):
-            resp = client.get("/api/statistics")
-            assert resp.status_code == 200
-            body = resp.json()
+        with patch("api.get_dashboard_aggregation", return_value=fallback_stats):
+            api_resp = client.get("/api/statistics")
 
-    assert body["status"] == "success"
-    assert "ringkasan_kpi" in body
-    assert "total_per_penyakit" in body
-    assert "distribusi_per_wilayah" in body
-    assert "tren_bulanan" in body
-    assert "rekomendasi_prioritas" in body
+    assert api_resp.status_code == 200
+    payload = api_resp.json()
+    assert payload["status"] == "success"
+    expected_keys = {
+        "ringkasan_kpi",
+        "total_per_penyakit",
+        "distribusi_per_wilayah",
+        "tren_bulanan",
+        "rekomendasi_prioritas",
+    }
+    assert expected_keys.issubset(payload)
 
 
 def test_delete_record_invalid_id(client: TestClient):
-    resp = client.delete("/api/records/bukan-objectid-valid")
-    assert resp.status_code == 400
-    assert "ObjectId" in resp.json()["detail"]
+    api_resp = client.delete("/api/records/bukan-objectid-valid")
+    assert api_resp.status_code == 400
+    assert "ObjectId" in api_resp.json()["detail"]
 
 
 def test_delete_record_not_found(client: TestClient):
     with patch("api.delete_prediction_record", return_value=None):
-        resp = client.delete("/api/records/650000000000000000000099")
-        assert resp.status_code == 404
-        assert "tidak ditemukan" in resp.json()["detail"]
+        api_resp = client.delete("/api/records/650000000000000000000099")
+        assert api_resp.status_code == 404
+        assert "tidak ditemukan" in api_resp.json()["detail"]
 
 
 def test_delete_record_success(client: TestClient):
-    fake_deleted = {
+    deleted_pair = {
         "deleted_prediction_id": "650000000000000000000088",
         "deleted_input_id": "650000000000000000000087",
     }
-    with patch("api.delete_prediction_record", return_value=fake_deleted):
-        resp = client.delete("/api/records/650000000000000000000088")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["status"] == "success"
-        assert body["deleted_prediction_id"] == fake_deleted["deleted_prediction_id"]
+    with patch("api.delete_prediction_record", return_value=deleted_pair):
+        api_resp = client.delete("/api/records/650000000000000000000088")
+        assert api_resp.status_code == 200
+        payload = api_resp.json()
+        assert payload["status"] == "success"
+        assert payload["deleted_prediction_id"] == deleted_pair["deleted_prediction_id"]

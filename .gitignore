@@ -23,4 +23,3 @@ _colab_work/
 .env
 *.keras
 *.pkl
-class_names.json

@@ -8,7 +8,7 @@ python-dotenv>=1.0.1
 pymongo>=4.10.0
 
 # Antarmuka Web & Visualisasi Dashboard
-streamlit>=1.41.0
+streamlit>=1.50.0
 requests>=2.32.0
 plotly>=5.24.0
 
